@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { CITIES, TYPES, STATUSES, PAY_MODES, S_CLR, genUserId } from "../constants";
 import { generateInvoicePDF } from "../utils/pdf";
 import PrintGroup from "./common/PrintGroup";
@@ -42,6 +42,7 @@ export default function Admin({
   const [toDate, setToDate] = useState(todayStr);
   const [invCustomer, setInvCustomer] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [selectedCreditCustomer, setSelectedCreditCustomer] = useState(null);
 
   const [manualInvNo, setManualInvNo] = useState("");
   const [manualInvDate, setManualInvDate] = useState(todayStr);
@@ -343,6 +344,33 @@ export default function Admin({
       grandTotalCredit += amt;
     }
   });
+
+  const selectedCustomerBills = useMemo(() => {
+    if (!selectedCreditCustomer) return [];
+    return unpaidCreditParcels
+      .filter(
+        p => p.creditCustomer && p.creditCustomer.trim().toLowerCase() === selectedCreditCustomer.trim().toLowerCase()
+      )
+      .sort((a, b) => {
+        const d1 = a.isoDate ? new Date(a.isoDate) : 0;
+        const d2 = b.isoDate ? new Date(b.isoDate) : 0;
+        return d2 - d1;
+      });
+  }, [unpaidCreditParcels, selectedCreditCustomer]);
+
+  const selectedCustomerTotal = useMemo(() => {
+    return selectedCustomerBills.reduce((sum, p) => sum + (Number(p.price) || 0), 0);
+  }, [selectedCustomerBills]);
+
+  useEffect(() => {
+    const handleKeyDown = e => {
+      if (e.key === "Escape" && selectedCreditCustomer) {
+        setSelectedCreditCustomer(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [selectedCreditCustomer]);
 
   return (
     <div className="space-y-5 md:space-y-6 animate-fade-in">
@@ -730,17 +758,40 @@ export default function Admin({
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                 {Object.entries(customerBalances)
                   .sort((a, b) => b[1] - a[1])
-                  .map(([customer, amt]) => (
-                    <div
-                      key={customer}
-                      className="p-4 border border-rose-500/20 rounded-2xl bg-black/5 dark:bg-white/5 flex flex-col justify-between"
-                    >
-                      <span className="font-extrabold text-xs text-slate-400 truncate mb-1" title={customer}>
-                        {customer}
-                      </span>
-                      <span className="font-black font-mono text-rose-500 text-xl">₹{amt.toLocaleString("en-IN")}</span>
-                    </div>
-                  ))}
+                  .map(([customer, amt]) => {
+                    const custBills = unpaidCreditParcels.filter(
+                      p => p.creditCustomer && p.creditCustomer.trim().toLowerCase() === customer.trim().toLowerCase()
+                    );
+                    return (
+                      <div
+                        key={customer}
+                        onClick={() => setSelectedCreditCustomer(customer)}
+                        className="p-4 border border-rose-500/20 hover:border-rose-500/60 rounded-2xl bg-black/5 dark:bg-white/5 flex flex-col justify-between cursor-pointer transition-all hover:scale-[1.02] hover:shadow-lg hover:shadow-rose-500/10 group active:scale-[0.99]"
+                        title={`Click to view ${custBills.length} unsettled bills for ${customer}`}
+                      >
+                        <div className="flex justify-between items-start gap-2 mb-1">
+                          <span
+                            className="font-extrabold text-xs text-slate-300 group-hover:text-rose-400 transition-colors truncate flex-1"
+                            title={customer}
+                          >
+                            {customer}
+                          </span>
+                          <span className="text-[10px] font-bold font-mono px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-400 border border-rose-500/20 shrink-0">
+                            {custBills.length} {custBills.length === 1 ? "Bill" : "Bills"}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-end mt-2">
+                          <span className="font-black font-mono text-rose-500 text-xl">
+                            ₹{amt.toLocaleString("en-IN")}
+                          </span>
+                          <span className="text-[10px] font-bold text-slate-400 group-hover:text-rose-400 opacity-70 group-hover:opacity-100 flex items-center gap-1 transition-all">
+                            <span>View Bills</span>
+                            <span>➔</span>
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
               </div>
             )}
           </div>
@@ -1269,6 +1320,181 @@ export default function Admin({
               >
                 Cancel
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* UNSETTLED CREDIT BILLS BREAKDOWN MODAL */}
+      {selectedCreditCustomer && (
+        <div
+          className="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 z-[200] animate-fade-in"
+          onClick={e => {
+            if (e.target === e.currentTarget) setSelectedCreditCustomer(null);
+          }}
+        >
+          <div
+            className={`glass-card ${cardBg} p-5 sm:p-7 rounded-3xl max-w-5xl w-full space-y-4 shadow-2xl animate-bounce-in max-h-[90vh] flex flex-col border border-rose-500/30`}
+          >
+            {/* Modal Header */}
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-rose-500/20 pb-4 shrink-0">
+              <div className="flex items-center gap-3">
+                <span className="p-2.5 rounded-2xl bg-rose-500/15 text-rose-400 text-xl">🏢</span>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="font-black text-base sm:text-lg text-rose-500 uppercase tracking-wide">
+                      {selectedCreditCustomer}
+                    </h3>
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-rose-500/20 text-rose-400 border border-rose-500/30">
+                      Unsettled Credit Bills ({selectedCustomerBills.length})
+                    </span>
+                  </div>
+                  <p className="text-xs opacity-60 font-semibold mt-0.5">
+                    Detailed list of all unpaid consignments. Click any LR Number to view full manifest.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-end">
+                <div className="text-right">
+                  <span className="text-[10px] uppercase font-bold opacity-60 block">Total Outstanding</span>
+                  <span className="font-black font-mono text-rose-500 text-xl">
+                    ₹{selectedCustomerTotal.toLocaleString("en-IN")}
+                  </span>
+                </div>
+                <button
+                  onClick={() => setSelectedCreditCustomer(null)}
+                  className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-all font-black text-sm"
+                  title="Close (Esc)"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {/* Modal Body / Table */}
+            <div className="flex-1 overflow-y-auto custom-scrollbar -mx-1 px-1">
+              {selectedCustomerBills.length === 0 ? (
+                <div className="p-12 text-center opacity-60 font-bold text-sm">
+                  No unsettled bills found for {selectedCreditCustomer}.
+                </div>
+              ) : (
+                <div className="border border-slate-500/10 rounded-2xl overflow-x-auto custom-scrollbar">
+                  <table className="w-full text-left border-collapse min-w-[700px]">
+                    <thead
+                      className={`${tblBg} text-[10px] font-black uppercase tracking-wider border-b border-slate-500/10 sticky top-0 backdrop-blur-md z-10`}
+                    >
+                      <tr>
+                        <th className="p-3 pl-4 text-center w-12">#</th>
+                        <th className="p-3 w-32">Booking Date</th>
+                        <th className="p-3 w-36">LR Number</th>
+                        <th className="p-3 w-36">Route Path</th>
+                        <th className="p-3">Sender ➔ Receiver</th>
+                        <th className="p-3 text-center w-28">Cargo Items</th>
+                        <th className="p-3 text-right w-28">Amount</th>
+                        <th className="p-3 text-center pr-4 w-20">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-500/10 text-xs">
+                      {selectedCustomerBills.map((p, idx) => (
+                        <tr
+                          key={p.id || idx}
+                          className="hover:bg-rose-500/5 transition-colors"
+                        >
+                          <td className="p-3 pl-4 text-center font-mono opacity-50 font-bold">
+                            {idx + 1}
+                          </td>
+                          <td className="p-3 whitespace-nowrap">
+                            <span className="font-bold font-mono text-xs flex items-center gap-1.5">
+                              <span>📅</span>
+                              <span>{p.date || (p.isoDate ? p.isoDate.split("T")[0] : "-")}</span>
+                            </span>
+                          </td>
+                          <td className="p-3 whitespace-nowrap">
+                            <span
+                              onClick={() => setGlobalView(p)}
+                              className="font-black font-mono text-indigo-400 hover:text-indigo-300 hover:underline cursor-pointer text-xs flex items-center gap-1"
+                              title="Click to view full consignment details"
+                            >
+                              <span>📦</span>
+                              <span>{p.id}</span>
+                            </span>
+                          </td>
+                          <td className="p-3 font-semibold text-xs whitespace-nowrap">
+                            <span className="text-slate-400">{p.from}</span>
+                            <span className="mx-1 text-rose-400">➔</span>
+                            <span>{p.to}</span>
+                          </td>
+                          <td className="p-3 font-medium text-xs">
+                            <div className="truncate max-w-[240px]" title={`${p.sName} ➔ ${p.rName}`}>
+                              <span className="font-bold">{p.sName || "-"}</span>
+                              <span className="opacity-50 mx-1">➔</span>
+                              <span className="opacity-90">{p.rName || "-"}</span>
+                            </div>
+                          </td>
+                          <td className="p-3 text-center whitespace-nowrap font-semibold">
+                            <span className="px-2 py-0.5 rounded-lg bg-black/10 dark:bg-white/10 text-[11px] font-mono">
+                              {p.count || 1} {p.type || "Box"}
+                            </span>
+                          </td>
+                          <td className="p-3 text-right whitespace-nowrap">
+                            <span className="font-black font-mono text-rose-500 text-sm">
+                              ₹{(Number(p.price) || 0).toLocaleString("en-IN")}
+                            </span>
+                          </td>
+                          <td className="p-3 text-center pr-4 whitespace-nowrap">
+                            <button
+                              onClick={() => setGlobalView(p)}
+                              className="px-2.5 py-1 bg-indigo-600/20 hover:bg-indigo-600 text-indigo-400 hover:text-white border border-indigo-500/30 font-bold text-[10px] rounded-lg transition-all"
+                            >
+                              View
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="flex flex-col sm:flex-row justify-between items-center gap-3 border-t border-rose-500/20 pt-3 shrink-0">
+              <span className="text-xs opacity-70 font-semibold">
+                Total {selectedCustomerBills.length} unsettled bill(s) | Sum:{" "}
+                <strong className="text-rose-500 font-mono font-black">
+                  ₹{selectedCustomerTotal.toLocaleString("en-IN")}
+                </strong>
+              </span>
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <button
+                  onClick={() => {
+                    setInvCustomer(selectedCreditCustomer);
+                    if (selectedCustomerBills.length > 0) {
+                      const dates = selectedCustomerBills
+                        .map(b => (b.isoDate ? b.isoDate.split("T")[0] : b.date))
+                        .filter(Boolean)
+                        .sort();
+                      if (dates.length > 0) {
+                        setFromDate(dates[0]);
+                        setToDate(dates[dates.length - 1]);
+                      }
+                    }
+                    setSelectedCreditCustomer(null);
+                    showMsg(`Selected ${selectedCreditCustomer} for Invoice Generation`);
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                  className="flex-1 sm:flex-initial bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white font-extrabold py-2 px-4 rounded-xl text-xs shadow-md shadow-indigo-600/20 transition-all flex items-center justify-center gap-1.5"
+                >
+                  <span>📄</span> Pre-fill Invoice Form
+                </button>
+                <button
+                  onClick={() => setSelectedCreditCustomer(null)}
+                  className="bg-slate-700/80 hover:bg-slate-700 text-white font-bold py-2 px-4 rounded-xl text-xs transition-all"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           </div>
         </div>
