@@ -2,6 +2,26 @@ import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { numberToWords, formatINR } from "./pricing";
 
+// Strips non-ASCII characters (Tamil, emojis, hidden unicode) that jsPDF Helvetica renders as garbled symbols
+export function sanitizePdfText(value = "") {
+  if (value === null || value === undefined) return "";
+  return String(value)
+    .normalize("NFKD")
+    .replace(/[^\x20-\x7E]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Wraps sanitized text strictly inside maxWidth (mm) so it never overflows column borders
+function drawSafeText(doc, rawText, x, y, maxWidth, lineHeight = 3.8, maxLines = 2) {
+  const clean = sanitizePdfText(rawText);
+  if (!clean) return;
+  const lines = doc.splitTextToSize(clean, maxWidth).slice(0, maxLines);
+  lines.forEach((line, index) => {
+    doc.text(line, x, y + index * lineHeight);
+  });
+}
+
 export function drawReceipt(doc, p, startY) {
   doc.setDrawColor(0);
   doc.setLineWidth(0.3);
@@ -49,14 +69,14 @@ export function drawReceipt(doc, p, startY) {
   doc.text("90033 77185 / 80726 72255", centerX, startY + 14, { align: "center" });
 
   doc.setFontSize(9);
-  doc.text(`LR. NO.  :  ${p.id}`, 147, startY + 6);
-  doc.text(`Date     :  ${p.date}`, 147, startY + 12);
-  doc.text(`Pay Mode:  ${p.payment}`, 147, startY + 18);
+  doc.text(`LR. NO.  :  ${sanitizePdfText(p.id)}`, 147, startY + 6);
+  doc.text(`Date     :  ${sanitizePdfText(p.date)}`, 147, startY + 12);
+  doc.text(`Pay Mode:  ${sanitizePdfText(p.payment)}`, 147, startY + 18);
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8);
-  doc.text(`From : ${p.from}`, 12, startY + 24);
-  doc.text(`To : ${p.to}`, 79, startY + 24);
+  drawSafeText(doc, `From : ${sanitizePdfText(p.from)}`, 12, startY + 24, 63, 3.5, 1);
+  drawSafeText(doc, `To : ${sanitizePdfText(p.to)}`, 79, startY + 24, 64, 3.5, 1);
   doc.text("Particulars", 152, startY + 24);
   doc.text("Amount", 182, startY + 24);
 
@@ -65,17 +85,20 @@ export function drawReceipt(doc, p, startY) {
   doc.text("Consignor", 14, startY + 45, { angle: 90 });
   doc.text("Consignee", 81, startY + 45, { angle: 90 });
 
+  // Consignor column (x: 18 to 77 -> max width 57mm)
   doc.setFontSize(8);
   doc.setFont("helvetica", "normal");
-  doc.text(`Tel : ${p.sPhone}`, 18, startY + 32);
-  doc.text(`GST : ${p.sGst || ""}`, 18, startY + 38);
+  drawSafeText(doc, `Tel : ${sanitizePdfText(p.sPhone)}`, 18, startY + 31, 57, 3.5, 1);
+  drawSafeText(doc, `GST : ${sanitizePdfText(p.sGst || "")}`, 18, startY + 36, 57, 3.5, 1);
   doc.setFont("helvetica", "bold");
-  doc.text(p.sName, 18, startY + 46);
+  drawSafeText(doc, p.sName, 18, startY + 42, 57, 3.8, 2);
+
+  // Consignee column (x: 85 to 145 -> max width 58mm)
   doc.setFont("helvetica", "normal");
-  doc.text(`Tel : ${p.rPhone}`, 85, startY + 32);
-  doc.text(`GST : ${p.rGst || ""}`, 85, startY + 38);
+  drawSafeText(doc, `Tel : ${sanitizePdfText(p.rPhone)}`, 85, startY + 31, 58, 3.5, 1);
+  drawSafeText(doc, `GST : ${sanitizePdfText(p.rGst || "")}`, 85, startY + 36, 58, 3.5, 1);
   doc.setFont("helvetica", "bold");
-  doc.text(p.rName, 85, startY + 46);
+  drawSafeText(doc, p.rName, 85, startY + 42, 58, 3.8, 2);
 
   doc.setFontSize(7);
   doc.setFont("helvetica", "normal");
@@ -104,9 +127,12 @@ export function drawReceipt(doc, p, startY) {
 
   cList.slice(0, 3).forEach((item, idx) => {
     const yPos = startY + 61 + idx * 6;
-    doc.text(`${item.count}`, 14, yPos);
-    doc.text(`${item.type} ${item.size && item.size !== "Standard" ? `(${item.size})` : ""}`, 24, yPos);
-    doc.text(`${item.weight || "-"}`, 115, yPos);
+    const descText = `${sanitizePdfText(item.type)}${
+      item.size && item.size !== "Standard" ? ` (${sanitizePdfText(item.size)})` : ""
+    }`;
+    doc.text(`${sanitizePdfText(item.count)}`, 14, yPos);
+    drawSafeText(doc, descText, 24, yPos, 69, 3.5, 1);
+    doc.text(`${sanitizePdfText(item.weight || "-")}`, 115, yPos);
   });
 
   doc.setFontSize(6);
@@ -155,7 +181,7 @@ export function generateEOD_PDF(dateStr, branch, parcelsList, pettyList) {
   doc.setFontSize(16);
   doc.text("END OF DAY (EOD) SETTLEMENT", 105, 15, { align: "center" });
   doc.setFontSize(10);
-  doc.text(`Branch: ${branch} | Date: ${dateStr}`, 105, 22, { align: "center" });
+  doc.text(`Branch: ${sanitizePdfText(branch)} | Date: ${sanitizePdfText(dateStr)}`, 105, 22, { align: "center" });
   doc.line(10, 25, 200, 25);
   let y = 32;
   doc.setFontSize(10);
@@ -169,7 +195,7 @@ export function generateEOD_PDF(dateStr, branch, parcelsList, pettyList) {
       (p.from === branch && p.payment === "Paid" && pDate === dateStr) ||
       (p.to === branch && p.payment === "To Pay" && p.status === "Delivered" && p.deliveryMode === "Cash" && pDate === dateStr)
     ) {
-      doc.text(`LR: ${p.id} | Rs. ${p.price} | Mode: ${p.payment}`, 10, y);
+      doc.text(`LR: ${sanitizePdfText(p.id)} | Rs. ${p.price} | Mode: ${sanitizePdfText(p.payment)}`, 10, y);
       totalCash += p.price;
       y += 6;
       if (y > 280) {
@@ -190,7 +216,7 @@ export function generateEOD_PDF(dateStr, branch, parcelsList, pettyList) {
   let totalExp = 0;
   pettyList.forEach(pt => {
     if (pt.date === dateStr) {
-      doc.text(`${pt.desc} - Rs. ${pt.amt}`, 10, y);
+      drawSafeText(doc, `${sanitizePdfText(pt.desc)} - Rs. ${pt.amt}`, 10, y, 185, 5, 1);
       totalExp += pt.amt;
       y += 6;
       if (y > 280) {
@@ -231,9 +257,10 @@ export function generateInvoicePDF(
   const pageHeight = 297;
   const margin = 10;
 
+  // Cleans quotes + non-ASCII characters for clean invoice printing
   const cleanParty = str => {
-    if (!str) return "-";
-    return str.replace(/["']/g, "").replace(/\s+/g, " ").trim();
+    const cleaned = sanitizePdfText(str).replace(/["']/g, "").trim();
+    return cleaned || "-";
   };
 
   const formatDisplayDate = dStr => {
@@ -246,11 +273,11 @@ export function generateInvoicePDF(
         return `${day}/${month}/${parts[0]}`;
       }
     }
-    return dStr;
+    return sanitizePdfText(dStr);
   };
 
   const getDisplayBookingDate = p => {
-    if (p.date) return p.date;
+    if (p.date) return sanitizePdfText(p.date);
     if (p.isoDate) return formatDisplayDate(p.isoDate);
     return "";
   };
@@ -260,19 +287,19 @@ export function generateInvoicePDF(
     return num % 1 === 0 ? String(num) : num.toFixed(2);
   };
 
-  let partyName = customer || "N/A";
-  let gstText = customerGst ? customerGst.trim().toUpperCase() : "";
+  let partyName = sanitizePdfText(customer) || "N/A";
+  let gstText = customerGst ? sanitizePdfText(customerGst).toUpperCase() : "";
   if (partyName.toUpperCase().includes("SAI SILKS")) {
     partyName = "SAI SILKS KALAMANDIR LIMITED";
     if (!gstText) gstText = "33AMCS1175P1ZU";
   }
 
-  const invoiceNo = manualInvoiceNo || "N/A";
+  const invoiceNo = sanitizePdfText(manualInvoiceNo) || "N/A";
   const printDate = manualInvDate
     ? formatDisplayDate(manualInvDate)
     : new Date().toLocaleDateString("en-IN");
 
-  const billingRangeText = `${fromD || "Start"} to ${toD || "End"}`;
+  const billingRangeText = `${sanitizePdfText(fromD) || "Start"} to ${sanitizePdfText(toD) || "End"}`;
 
   // 1. Clean Header (MPS Parcel Service)
   let curY = 14;
@@ -318,7 +345,7 @@ export function generateInvoicePDF(
   doc.text("Phone No : ", leftX, curY);
   const phonePrefixW = doc.getTextWidth("Phone No : ");
   doc.setFont("helvetica", "normal");
-  doc.text(customerPhone || "-", leftX + phonePrefixW, curY);
+  doc.text(sanitizePdfText(customerPhone) || "-", leftX + phonePrefixW, curY);
 
   if (gstText) {
     curY += 5;
@@ -376,12 +403,12 @@ export function generateInvoicePDF(
     totalAmount += price;
     totalPackages += qty;
 
-    const pkgType = p.type && p.type.trim() ? p.type.trim() : "Box";
+    const pkgType = sanitizePdfText(p.type) || "Box";
     const packagesDisplay = `${qty} ${pkgType}`;
 
     return [
       index + 1,
-      p.id,
+      sanitizePdfText(p.id),
       getDisplayBookingDate(p),
       cleanParty(p.sName),
       cleanParty(p.rName),
@@ -506,10 +533,15 @@ export function generateListPDF(title, branch, parcelsList) {
   const doc = new jsPDF();
   doc.setFont("helvetica", "bold");
   doc.setFontSize(16);
-  doc.text(`MPS - ${title}`, 105, 15, { align: "center" });
+  doc.text(`MPS - ${sanitizePdfText(title)}`, 105, 15, { align: "center" });
   doc.setFontSize(10);
   doc.setFont("helvetica", "normal");
-  doc.text(`Branch: ${branch} | Print Date: ${new Date().toLocaleString("en-IN")}`, 105, 22, { align: "center" });
+  doc.text(
+    `Branch: ${sanitizePdfText(branch)} | Print Date: ${new Date().toLocaleString("en-IN")}`,
+    105,
+    22,
+    { align: "center" }
+  );
 
   const tableColumn = ["S.No", "LR Number", "Date", "Route", "Customer (Sender -> Receiver)", "Cargo", "Amount"];
   const tableRows = [];
@@ -519,12 +551,12 @@ export function generateListPDF(title, branch, parcelsList) {
   parcelsList.forEach((p, index) => {
     tableRows.push([
       index + 1,
-      p.id,
-      p.date,
-      `${p.from} -> ${p.to}`,
-      `${p.sName} -> ${p.rName}`,
-      `${p.count} ${p.type}`,
-      `Rs.${p.price} (${p.payment})`
+      sanitizePdfText(p.id),
+      sanitizePdfText(p.date),
+      `${sanitizePdfText(p.from)} -> ${sanitizePdfText(p.to)}`,
+      `${sanitizePdfText(p.sName)} -> ${sanitizePdfText(p.rName)}`,
+      `${p.count} ${sanitizePdfText(p.type)}`,
+      `Rs.${p.price} (${sanitizePdfText(p.payment)})`
     ]);
     totalQty += Number(p.count) || 0;
     totalAmt += Number(p.price) || 0;
@@ -575,304 +607,7 @@ export function exportToCSV(title, parcelsList) {
     "Status",
     "Booked By"
   ];
-  const rows = parcelsList.map(p =>
-    [p.id, p.date, p.sName, p.rName, p.from, p.to, p.payment, p.price, p.status, p.bookedBy].join(",")
-  );
-  const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows].join("\n");
-  const encodedUri = encodeURI(csvContent);
-  const link = document.createElement("a");
-  link.setAttribute("href", encodedUri);
-  link.setAttribute("download", `MPS_${title}.csv`);
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-}
-
-export function openWhatsApp(phone, isSender, p) {
-  const targetPhone = phone || (isSender ? p?.sPhone : p?.rPhone) || "";
-  const cleanPhone = (targetPhone || "").replace(/\D/g, "").slice(-10);
-  if (!cleanPhone || cleanPhone.length !== 10) {
-    alert("Invalid 10-digit mobile number for WhatsApp dispatch!");
-    return;
-  }
-
-  // Cargo items breakdown
-  let cargoSection = `📦 *Cargo Manifest:* ${p?.count || "1"} ${p?.type || "Box"}`;
-  if (p?.cargoList && p.cargoList.length > 0) {
-    const listText = p.cargoList
-      .map(
-        c =>
-          `   • ${c.count} × ${c.type}${c.size && c.size !== "Standard" ? ` (${c.size})` : ""}${
-            c.weight ? ` - ${c.weight} kg` : ""
-          }`
-      )
-      .join("\n");
-    cargoSection = `📦 *Cargo Manifest (${p.count || p.cargoList.length} Items Total):*\n${listText}`;
-  }
-
-  // Delivery status / Handover info
-  let deliverySection = "";
-  if (p?.status === "Delivered") {
-    deliverySection =
-      `\n✅ *Delivery Status:* Delivered\n` +
-      `🤝 *Delivered By:* ${p.deliveredBy || "Staff"} (${p.deliveredBranch || p.to || ""})\n` +
-      `💳 *Settlement Mode:* ${p.deliveryMode || p.payment || "Cash"}`;
-  } else {
-    deliverySection = `\n📊 *Status:* ${p?.status || "Booked"}`;
-  }
-
-  const text =
-    `🚚 *MPS LOGISTICS & PARCEL SERVICE*\n` +
-    `_Consignment Booking & Tracking Manifest_\n` +
-    `══════════════════════════\n` +
-    `📑 *LR Manifest No:* *${p?.id || "N/A"}*\n` +
-    `📅 *Booking Date:* ${p?.date || new Date().toLocaleDateString("en-IN")}\n` +
-    `🏢 *Booking Station:* ${p?.bookedBranch || p?.from || "-"} (Staff: ${p?.bookedBy || "Counter"})\n` +
-    `══════════════════════════\n` +
-    `📤 *Consignor (Sender):*\n` +
-    `   *${p?.sName || "Sender"}*\n` +
-    `   📞 ${p?.sPhone || "-"}${p?.sGst ? `\n   GSTIN: ${p.sGst}` : ""}\n\n` +
-    `📥 *Consignee (Receiver):*\n` +
-    `   *${p?.rName || "Receiver"}*\n` +
-    `   📞 ${p?.rPhone || "-"}${p?.rGst ? `\n   GSTIN: ${p.rGst}` : ""}\n` +
-    `══════════════════════════\n` +
-    `📍 *Route:* *${p?.from || "-"}* ➔ *${p?.to || "-"}*\n` +
-    `${cargoSection}\n` +
-    (p?.actualWeight ? `⚖️ *Total Weight:* ${p.actualWeight} kg\n` : "") +
-    (p?.eway ? `⚡ *E-Way Bill:* ${p.eway}\n` : "") +
-    `══════════════════════════\n` +
-    `💰 *Freight Total:* *₹${p?.price || 0}*\n` +
-    `💳 *Payment Type:* *${p?.payment || "Paid"}*${p?.creditCustomer ? ` (A/C: ${p.creditCustomer})` : ""}` +
-    `${deliverySection}\n` +
-    `══════════════════════════\n` +
-    `🙏 *Thank you for choosing MPS Logistics!*\n` +
-    `Reliable Daily Cargo Services Across Tamil Nadu.`;
-
-  window.open(`https://api.whatsapp.com/send?phone=91${cleanPhone}&text=${encodeURIComponent(text)}`, "_blank");
-}
-
-export function shareEOD_WhatsApp(eodDate, eodBranch, summary, targetPhone = "") {
-  const cleanTarget = (targetPhone || "").replace(/\D/g, "").slice(-10);
-  const text = `📊 *MPS LOGISTICS — DAILY EOD DAY-BOOK SUMMARY*\n` +
-    `📅 *Date:* ${eodDate}\n` +
-    `🏢 *Branch Station:* ${eodBranch}\n` +
-    `═══════════════════════════════\n` +
-    `📦 *Booked Consignments:* ${summary.bookedCount || 0}\n` +
-    `🤝 *Delivered Consignments:* ${summary.delCount || 0}\n` +
-    `💰 *Cash Paid Collections:* ₹${(summary.paidAmt || 0).toLocaleString()}\n` +
-    `💵 *To-Pay Cash Collected:* ₹${(summary.toPayCollected || 0).toLocaleString()}\n` +
-    `🪙 *Total Cash in Hand:* ₹${(summary.totalCash || 0).toLocaleString()}\n` +
-    `💳 *Corporate Credit Value:* ₹${(summary.creditAmt || 0).toLocaleString()}\n` +
-    `═══════════════════════════════\n` +
-    `⚡ Generated automatically via MPS Anti-Gravity ERP.`;
-
-  const phoneQuery = cleanTarget ? `phone=91${cleanTarget}&` : "";
-  window.open(`https://api.whatsapp.com/send?${phoneQuery}text=${encodeURIComponent(text)}`, "_blank");
-}
-
-export function generateThermalLabelPDF(p) {
-  const doc = new jsPDF({
-    orientation: "landscape",
-    unit: "mm",
-    format: [50, 75]
-  });
-
-  // Dark brand header
-  doc.setFillColor(15, 23, 42);
-  doc.rect(2, 2, 71, 9, "F");
-  doc.setTextColor(255, 255, 255);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.5);
-  doc.text("MPS PARCEL SERVICE", 37.5, 7.5, { align: "center" });
-
-  // LR Number prominently centered
-  doc.setTextColor(0, 0, 0);
-  doc.setFontSize(13);
-  doc.text(p.id || "LR-XXXX", 37.5, 17, { align: "center" });
-
-  // Route
-  doc.setFontSize(9);
-  doc.setFont("helvetica", "bold");
-  doc.text(`${p.from}  ➔  ${p.to}`, 37.5, 22, { align: "center" });
-
-  // Divider
-  doc.setLineWidth(0.3);
-  doc.line(4, 24, 71, 24);
-
-  // Consignor & Consignee details
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7);
-  doc.text(`Sender: ${(p.sName || "").slice(0, 18)} (${p.sPhone || ""})`, 4, 28);
-  doc.text(`Receiver: ${(p.rName || "").slice(0, 18)} (${p.rPhone || ""})`, 4, 32);
-
-  doc.text(`Cargo: ${p.count} ${p.type} | Wt: ${p.actualWeight || "-"} Kg`, 4, 36);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8);
-  doc.text(`Amt: ₹${p.price} [${p.payment}]`, 4, 41);
-  doc.text(`Date: ${p.date || new Date().toLocaleDateString("en-IN")}`, 45, 41);
-
-  // Outer border
-  doc.setLineWidth(0.4);
-  doc.rect(2, 2, 71, 46);
-
-  doc.save(`MPS_Label_${p.id}.pdf`);
-}
-
-export function generateTripSheetPDF(tripInfo, parcelList) {
-  const doc = new jsPDF();
-  const pageWidth = doc.internal.pageSize.width;
-
-  // Header
-  doc.setFillColor(15, 23, 42); // dark navy
-  doc.rect(0, 0, pageWidth, 28, "F");
-
-  doc.setTextColor(255, 255, 255);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(14);
-  doc.text("MPS LOGISTICS - OUTWARD TRIP MANIFEST (OGPL)", 14, 12);
-
-  doc.setFontSize(8);
-  doc.setFont("helvetica", "normal");
-  doc.text("Head Office: Dharmapuri Main Road, Mecheri, Salem-Dt. | Ph: 90033 77185 / 80726 72255", 14, 18);
-  doc.text(`Manifest Generated: ${new Date().toLocaleString("en-IN")}`, 14, 23);
-
-  // Metadata Card
-  doc.setDrawColor(200);
-  doc.setFillColor(248, 250, 252);
-  doc.roundedRect(14, 32, pageWidth - 28, 24, 2, 2, "FD");
-
-  doc.setTextColor(0, 0, 0);
-  doc.setFontSize(9);
-  doc.setFont("helvetica", "bold");
-  doc.text(`Origin: ${tripInfo.originBranch || "Mecheri"}`, 18, 39);
-  doc.text(`Destination: ${tripInfo.destinationBranch || "All"}`, 80, 39);
-  doc.text(`Trip Date: ${tripInfo.tripDate || new Date().toISOString().split("T")[0]}`, 140, 39);
-
-  doc.text(`Vehicle No: ${tripInfo.vehicleNo || "N/A"}`, 18, 48);
-  doc.text(`Driver: ${tripInfo.driverName || "N/A"} (${tripInfo.driverPhone || "N/A"})`, 80, 48);
-  doc.text(`Total LRs: ${parcelList.length}`, 140, 48);
-
-  // Table rows
-  let totalArticles = 0;
-  let totalToPayCash = 0;
-  let totalPaidValue = 0;
-  let totalCreditValue = 0;
-
-  const rows = parcelList.map((p, idx) => {
-    const qty = Number(p.count) || 1;
-    const amt = Number(p.price) || 0;
-    totalArticles += qty;
-    if (p.payment === "To Pay") totalToPayCash += amt;
-    else if (p.payment === "Paid") totalPaidValue += amt;
-    else if (p.payment === "Credit") totalCreditValue += amt;
-
-    return [
-      idx + 1,
-      p.id,
-      p.date || "",
-      `${p.from} ➔ ${p.to}`,
-      `${p.sName || ""} (${p.sPhone || ""})\n➔ ${p.rName || ""} (${p.rPhone || ""})`,
-      `${qty} ${p.type || "Box"}`,
-      p.payment,
-      p.payment === "To Pay" ? `Rs. ${amt}` : "Rs. 0",
-      ""
-    ];
-  });
-
-  autoTable(doc, {
-    startY: 60,
-    head: [["#", "LR Number", "Date", "Route", "Consignor ➔ Consignee", "Qty & Type", "Mode", "ToPay (Rs)", "Receiver Sign"]],
-    body: rows,
-    theme: "grid",
-    headStyles: {
-      fillColor: [15, 23, 42],
-      textColor: 255,
-      fontStyle: "bold",
-      fontSize: 8,
-      halign: "center"
-    },
-    bodyStyles: {
-      fontSize: 7.5,
-      textColor: [30, 41, 59]
-    },
-    columnStyles: {
-      0: { cellWidth: 8, halign: "center" },
-      1: { cellWidth: 26, fontStyle: "bold" },
-      2: { cellWidth: 16 },
-      3: { cellWidth: 24, fontStyle: "bold" },
-      4: { cellWidth: 42 },
-      5: { cellWidth: 18, halign: "center", fontStyle: "bold" },
-      6: { cellWidth: 14, halign: "center" },
-      7: { cellWidth: 18, halign: "right", fontStyle: "bold" },
-      8: { cellWidth: 20 }
-    }
-  });
-
-  const finalY = (doc.lastAutoTable?.finalY || 160) + 8;
-
-  // Summary box
-  doc.setFillColor(241, 245, 249);
-  doc.setDrawColor(203, 213, 225);
-  doc.roundedRect(14, finalY, pageWidth - 28, 22, 2, 2, "FD");
-
-  doc.setFontSize(8.5);
-  doc.setFont("helvetica", "bold");
-  doc.setTextColor(15, 23, 42);
-  doc.text(`Total LRs: ${parcelList.length}`, 18, finalY + 7);
-  doc.text(`Total Cargo Articles: ${totalArticles} Items`, 65, finalY + 7);
-  doc.text(`To-Pay Cash to Collect: Rs. ${totalToPayCash.toLocaleString()}`, 130, finalY + 7);
-
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(8);
-  doc.text(`Prepaid Value: Rs. ${totalPaidValue.toLocaleString()}  |  Credit Value: Rs. ${totalCreditValue.toLocaleString()}`, 18, finalY + 16);
-
-  // Signature Blocks
-  const sigY = finalY + 36;
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8);
-  doc.text("Driver Signature", 24, sigY);
-  doc.line(20, sigY - 2, 60, sigY - 2);
-
-  doc.text("Godown Incharge (Loaded By)", 85, sigY);
-  doc.line(80, sigY - 2, 135, sigY - 2);
-
-  doc.text("Destination Branch Receiver", 150, sigY);
-  doc.line(145, sigY - 2, 195, sigY - 2);
-
-  doc.save(`TripSheet_${tripInfo.originBranch}_to_${tripInfo.destinationBranch}_${tripInfo.vehicleNo || "Veh"}.pdf`);
-}
-
-export function exportGSTR1_CSV(parcels, fromDate, toDate) {
-  const filtered = parcels.filter(p => {
-    if (p.status === "Deleted") return false;
-    const pDate = p.isoDate ? p.isoDate.split("T")[0] : "";
-    if (fromDate && pDate < fromDate) return false;
-    if (toDate && pDate > toDate) return false;
-    return true;
-  });
-
-  if (filtered.length === 0) return false;
-
-  const headers = [
-    "GSTIN/UIN of Recipient",
-    "Receiver Name",
-    "Invoice Number",
-    "Invoice Date",
-    "Invoice Value",
-    "Place Of Supply",
-    "Reverse Charge",
-    "Applicable % of Tax Rate",
-    "Invoice Type",
-    "E-Commerce GSTIN",
-    "Rate (%)",
-    "Taxable Value",
-    "Cess Amount",
-    "Sender GSTIN",
-    "Sender Name",
-    "Payment Mode"
-  ];
-
-  const rows = filtered.map(p => {
+    const rows = filtered.map(p => {
     const totalVal = Number(p.price) || 0;
     const taxRate = 5;
     const taxableVal = +(totalVal / 1.05).toFixed(2);
@@ -909,4 +644,3 @@ export function exportGSTR1_CSV(parcels, fromDate, toDate) {
   document.body.removeChild(link);
   return true;
 }
-
