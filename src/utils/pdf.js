@@ -257,7 +257,6 @@ export function generateInvoicePDF(
   const pageHeight = 297;
   const margin = 10;
 
-  // Cleans quotes + non-ASCII characters for clean invoice printing
   const cleanParty = str => {
     const cleaned = sanitizePdfText(str).replace(/["']/g, "").trim();
     return cleaned || "-";
@@ -607,7 +606,304 @@ export function exportToCSV(title, parcelsList) {
     "Status",
     "Booked By"
   ];
-    const rows = filtered.map(p => {
+  const rows = parcelsList.map(p =>
+    [p.id, p.date, p.sName, p.rName, p.from, p.to, p.payment, p.price, p.status, p.bookedBy].join(",")
+  );
+  const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows].join("\n");
+  const encodedUri = encodeURI(csvContent);
+  const link = document.createElement("a");
+  link.setAttribute("href", encodedUri);
+  link.setAttribute("download", `MPS_${title}.csv`);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
+export function openWhatsApp(phone, isSender, p) {
+  const targetPhone = phone || (isSender ? p?.sPhone : p?.rPhone) || "";
+  const cleanPhone = (targetPhone || "").replace(/\D/g, "").slice(-10);
+  if (!cleanPhone || cleanPhone.length !== 10) {
+    alert("Invalid 10-digit mobile number for WhatsApp dispatch!");
+    return;
+  }
+
+  // Cargo items breakdown
+  let cargoSection = `📦 *Cargo Manifest:* ${p?.count || "1"} ${p?.type || "Box"}`;
+  if (p?.cargoList && p.cargoList.length > 0) {
+    const listText = p.cargoList
+      .map(
+        c =>
+          `   • ${c.count} × ${c.type}${c.size && c.size !== "Standard" ? ` (${c.size})` : ""}${
+            c.weight ? ` - ${c.weight} kg` : ""
+          }`
+      )
+      .join("\n");
+    cargoSection = `📦 *Cargo Manifest (${p.count || p.cargoList.length} Items Total):*\n${listText}`;
+  }
+
+  // Delivery status / Handover info
+  let deliverySection = "";
+  if (p?.status === "Delivered") {
+    deliverySection =
+      `\n✅ *Delivery Status:* Delivered\n` +
+      `🤝 *Delivered By:* ${p.deliveredBy || "Staff"} (${p.deliveredBranch || p.to || ""})\n` +
+      `💳 *Settlement Mode:* ${p.deliveryMode || p.payment || "Cash"}`;
+  } else {
+    deliverySection = `\n📊 *Status:* ${p?.status || "Booked"}`;
+  }
+
+  const text =
+    `🚚 *MPS LOGISTICS & PARCEL SERVICE*\n` +
+    `_Consignment Booking & Tracking Manifest_\n` +
+    `══════════════════════════\n` +
+    `📑 *LR Manifest No:* *${p?.id || "N/A"}*\n` +
+    `📅 *Booking Date:* ${p?.date || new Date().toLocaleDateString("en-IN")}\n` +
+    `🏢 *Booking Station:* ${p?.bookedBranch || p?.from || "-"} (Staff: ${p?.bookedBy || "Counter"})\n` +
+    `══════════════════════════\n` +
+    `📤 *Consignor (Sender):*\n` +
+    `   *${p?.sName || "Sender"}*\n` +
+    `   📞 ${p?.sPhone || "-"}${p?.sGst ? `\n   GSTIN: ${p.sGst}` : ""}\n\n` +
+    `📥 *Consignee (Receiver):*\n` +
+    `   *${p?.rName || "Receiver"}*\n` +
+    `   📞 ${p?.rPhone || "-"}${p?.rGst ? `\n   GSTIN: ${p.rGst}` : ""}\n` +
+    `══════════════════════════\n` +
+    `📍 *Route:* *${p?.from || "-"}* ➔ *${p?.to || "-"}*\n` +
+    `${cargoSection}\n` +
+    (p?.actualWeight ? `⚖️ *Total Weight:* ${p.actualWeight} kg\n` : "") +
+    (p?.eway ? `⚡ *E-Way Bill:* ${p.eway}\n` : "") +
+    `══════════════════════════\n` +
+    `💰 *Freight Total:* *₹${p?.price || 0}*\n` +
+    `💳 *Payment Type:* *${p?.payment || "Paid"}*${p?.creditCustomer ? ` (A/C: ${p.creditCustomer})` : ""}` +
+    `${deliverySection}\n` +
+    `══════════════════════════\n` +
+    `🙏 *Thank you for choosing MPS Logistics!*\n` +
+    `Reliable Daily Cargo Services Across Tamil Nadu.`;
+
+  window.open(`https://api.whatsapp.com/send?phone=91${cleanPhone}&text=${encodeURIComponent(text)}`, "_blank");
+}
+
+export function shareEOD_WhatsApp(eodDate, eodBranch, summary, targetPhone = "") {
+  const cleanTarget = (targetPhone || "").replace(/\D/g, "").slice(-10);
+  const text = `📊 *MPS LOGISTICS — DAILY EOD DAY-BOOK SUMMARY*\n` +
+    `📅 *Date:* ${eodDate}\n` +
+    `🏢 *Branch Station:* ${eodBranch}\n` +
+    `═══════════════════════════════\n` +
+    `📦 *Booked Consignments:* ${summary.bookedCount || 0}\n` +
+    `🤝 *Delivered Consignments:* ${summary.delCount || 0}\n` +
+    `💰 *Cash Paid Collections:* ₹${(summary.paidAmt || 0).toLocaleString()}\n` +
+    `💵 *To-Pay Cash Collected:* ₹${(summary.toPayCollected || 0).toLocaleString()}\n` +
+    `🪙 *Total Cash in Hand:* ₹${(summary.totalCash || 0).toLocaleString()}\n` +
+    `💳 *Corporate Credit Value:* ₹${(summary.creditAmt || 0).toLocaleString()}\n` +
+    `═══════════════════════════════\n` +
+    `⚡ Generated automatically via MPS Anti-Gravity ERP.`;
+
+  const phoneQuery = cleanTarget ? `phone=91${cleanTarget}&` : "";
+  window.open(`https://api.whatsapp.com/send?${phoneQuery}text=${encodeURIComponent(text)}`, "_blank");
+}
+
+export function generateThermalLabelPDF(p) {
+  const doc = new jsPDF({
+    orientation: "landscape",
+    unit: "mm",
+    format: [50, 75]
+  });
+
+  // Dark brand header
+  doc.setFillColor(15, 23, 42);
+  doc.rect(2, 2, 71, 9, "F");
+  doc.setTextColor(255, 255, 255);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8.5);
+  doc.text("MPS PARCEL SERVICE", 37.5, 7.5, { align: "center" });
+
+  // LR Number prominently centered
+  doc.setTextColor(0, 0, 0);
+  doc.setFontSize(13);
+  doc.text(sanitizePdfText(p.id) || "LR-XXXX", 37.5, 17, { align: "center" });
+
+  // Route
+  doc.setFontSize(9);
+  doc.setFont("helvetica", "bold");
+  doc.text(`${sanitizePdfText(p.from)} -> ${sanitizePdfText(p.to)}`, 37.5, 22, { align: "center" });
+
+  // Divider
+  doc.setLineWidth(0.3);
+  doc.line(4, 24, 71, 24);
+
+  // Consignor & Consignee details
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7);
+  drawSafeText(doc, `Sender: ${sanitizePdfText(p.sName).slice(0, 18)} (${sanitizePdfText(p.sPhone)})`, 4, 28, 67, 3.2, 1);
+  drawSafeText(doc, `Receiver: ${sanitizePdfText(p.rName).slice(0, 18)} (${sanitizePdfText(p.rPhone)})`, 4, 32, 67, 3.2, 1);
+
+  drawSafeText(doc, `Cargo: ${sanitizePdfText(p.count)} ${sanitizePdfText(p.type)} | Wt: ${sanitizePdfText(p.actualWeight || "-")} Kg`, 4, 36, 67, 3.2, 1);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8);
+  doc.text(`Amt: Rs.${p.price} [${sanitizePdfText(p.payment)}]`, 4, 41);
+  doc.text(`Date: ${sanitizePdfText(p.date) || new Date().toLocaleDateString("en-IN")}`, 45, 41);
+
+  // Outer border
+  doc.setLineWidth(0.4);
+  doc.rect(2, 2, 71, 46);
+
+  doc.save(`MPS_Label_${sanitizePdfText(p.id)}.pdf`);
+}
+
+export function generateTripSheetPDF(tripInfo, parcelList) {
+  const doc = new jsPDF();
+  const pageWidth = doc.internal.pageSize.width;
+
+  // Header
+  doc.setFillColor(15, 23, 42); // dark navy
+  doc.rect(0, 0, pageWidth, 28, "F");
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(14);
+  doc.text("MPS LOGISTICS - OUTWARD TRIP MANIFEST (OGPL)", 14, 12);
+
+  doc.setFontSize(8);
+  doc.setFont("helvetica", "normal");
+  doc.text("Head Office: Dharmapuri Main Road, Mecheri, Salem-Dt. | Ph: 90033 77185 / 80726 72255", 14, 18);
+  doc.text(`Manifest Generated: ${new Date().toLocaleString("en-IN")}`, 14, 23);
+
+  // Metadata Card
+  doc.setDrawColor(200);
+  doc.setFillColor(248, 250, 252);
+  doc.roundedRect(14, 32, pageWidth - 28, 24, 2, 2, "FD");
+
+  doc.setTextColor(0, 0, 0);
+  doc.setFontSize(9);
+  doc.setFont("helvetica", "bold");
+  doc.text(`Origin: ${sanitizePdfText(tripInfo.originBranch) || "Mecheri"}`, 18, 39);
+  doc.text(`Destination: ${sanitizePdfText(tripInfo.destinationBranch) || "All"}`, 80, 39);
+  doc.text(`Trip Date: ${sanitizePdfText(tripInfo.tripDate) || new Date().toISOString().split("T")[0]}`, 140, 39);
+
+  doc.text(`Vehicle No: ${sanitizePdfText(tripInfo.vehicleNo) || "N/A"}`, 18, 48);
+  doc.text(`Driver: ${sanitizePdfText(tripInfo.driverName) || "N/A"} (${sanitizePdfText(tripInfo.driverPhone) || "N/A"})`, 80, 48);
+  doc.text(`Total LRs: ${parcelList.length}`, 140, 48);
+
+  // Table rows
+  let totalArticles = 0;
+  let totalToPayCash = 0;
+  let totalPaidValue = 0;
+  let totalCreditValue = 0;
+
+  const rows = parcelList.map((p, idx) => {
+    const qty = Number(p.count) || 1;
+    const amt = Number(p.price) || 0;
+    totalArticles += qty;
+    if (p.payment === "To Pay") totalToPayCash += amt;
+    else if (p.payment === "Paid") totalPaidValue += amt;
+    else if (p.payment === "Credit") totalCreditValue += amt;
+
+    return [
+      idx + 1,
+      sanitizePdfText(p.id),
+      sanitizePdfText(p.date || ""),
+      `${sanitizePdfText(p.from)} -> ${sanitizePdfText(p.to)}`,
+      `${sanitizePdfText(p.sName)} (${sanitizePdfText(p.sPhone)})\n-> ${sanitizePdfText(p.rName)} (${sanitizePdfText(p.rPhone)})`,
+      `${qty} ${sanitizePdfText(p.type) || "Box"}`,
+      sanitizePdfText(p.payment),
+      p.payment === "To Pay" ? `Rs. ${amt}` : "Rs. 0",
+      ""
+    ];
+  });
+
+  autoTable(doc, {
+    startY: 60,
+    head: [["#", "LR Number", "Date", "Route", "Consignor -> Consignee", "Qty & Type", "Mode", "ToPay (Rs)", "Receiver Sign"]],
+    body: rows,
+    theme: "grid",
+    headStyles: {
+      fillColor: [15, 23, 42],
+      textColor: 255,
+      fontStyle: "bold",
+      fontSize: 8,
+      halign: "center"
+    },
+    bodyStyles: {
+      fontSize: 7.5,
+      textColor: [30, 41, 59]
+    },
+    columnStyles: {
+      0: { cellWidth: 8, halign: "center" },
+      1: { cellWidth: 26, fontStyle: "bold" },
+      2: { cellWidth: 16 },
+      3: { cellWidth: 24, fontStyle: "bold" },
+      4: { cellWidth: 42 },
+      5: { cellWidth: 18, halign: "center", fontStyle: "bold" },
+      6: { cellWidth: 14, halign: "center" },
+      7: { cellWidth: 18, halign: "right", fontStyle: "bold" },
+      8: { cellWidth: 20 }
+    }
+  });
+
+  const finalY = (doc.lastAutoTable?.finalY || 160) + 8;
+
+  // Summary box
+  doc.setFillColor(241, 245, 249);
+  doc.setDrawColor(203, 213, 225);
+  doc.roundedRect(14, finalY, pageWidth - 28, 22, 2, 2, "FD");
+
+  doc.setFontSize(8.5);
+  doc.setFont("helvetica", "bold");
+  doc.setTextColor(15, 23, 42);
+  doc.text(`Total LRs: ${parcelList.length}`, 18, finalY + 7);
+  doc.text(`Total Cargo Articles: ${totalArticles} Items`, 65, finalY + 7);
+  doc.text(`To-Pay Cash to Collect: Rs. ${totalToPayCash.toLocaleString()}`, 130, finalY + 7);
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  doc.text(`Prepaid Value: Rs. ${totalPaidValue.toLocaleString()}  |  Credit Value: Rs. ${totalCreditValue.toLocaleString()}`, 18, finalY + 16);
+
+  // Signature Blocks
+  const sigY = finalY + 36;
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8);
+  doc.text("Driver Signature", 24, sigY);
+  doc.line(20, sigY - 2, 60, sigY - 2);
+
+  doc.text("Godown Incharge (Loaded By)", 85, sigY);
+  doc.line(80, sigY - 2, 135, sigY - 2);
+
+  doc.text("Destination Branch Receiver", 150, sigY);
+  doc.line(145, sigY - 2, 195, sigY - 2);
+
+  doc.save(`TripSheet_${sanitizePdfText(tripInfo.originBranch)}_to_${sanitizePdfText(tripInfo.destinationBranch)}_${sanitizePdfText(tripInfo.vehicleNo) || "Veh"}.pdf`);
+}
+
+export function exportGSTR1_CSV(parcels, fromDate, toDate) {
+  const filtered = parcels.filter(p => {
+    if (p.status === "Deleted") return false;
+    const pDate = p.isoDate ? p.isoDate.split("T")[0] : "";
+    if (fromDate && pDate < fromDate) return false;
+    if (toDate && pDate > toDate) return false;
+    return true;
+  });
+
+  if (filtered.length === 0) return false;
+
+  const headers = [
+    "GSTIN/UIN of Recipient",
+    "Receiver Name",
+    "Invoice Number",
+    "Invoice Date",
+    "Invoice Value",
+    "Place Of Supply",
+    "Reverse Charge",
+    "Applicable % of Tax Rate",
+    "Invoice Type",
+    "E-Commerce GSTIN",
+    "Rate (%)",
+    "Taxable Value",
+    "Cess Amount",
+    "Sender GSTIN",
+    "Sender Name",
+    "Payment Mode"
+  ];
+
+  const rows = filtered.map(p => {
     const totalVal = Number(p.price) || 0;
     const taxRate = 5;
     const taxableVal = +(totalVal / 1.05).toFixed(2);
