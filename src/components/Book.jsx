@@ -33,6 +33,24 @@ export default function Book({ shortcutMode, parcels, setParcels, db, showMsg, i
   const [manualLrNo, setManualLrNo] = useState("");
   const [isManualLR, setIsManualLR] = useState(false);
 
+  // Separate regexes to detect & strip non-English characters (Tamil, emojis, hidden unicode)
+  const HAS_NON_ENGLISH = /[^\x20-\x7E]/;
+  const STRIP_NON_ENGLISH = /[^\x20-\x7E]/g;
+
+  const cleanEnglishText = (value = "", toUpper = true) => {
+    const cleaned = String(value)
+      .normalize("NFKD")
+      .replace(STRIP_NON_ENGLISH, "");
+    return toUpper ? cleaned.toUpperCase() : cleaned;
+  };
+
+  const handleEnglishField = (field, rawValue, toUpper = true) => {
+    if (HAS_NON_ENGLISH.test(rawValue)) {
+      showMsg("English letters only! Tamil/symbols won't print on LR PDF.", "error");
+    }
+    setF(prev => ({ ...prev, [field]: cleanEnglishText(rawValue, toUpper) }));
+  };
+
   // Sync payment shortcut mode without cascading render effects
   const [prevShortcut, setPrevShortcut] = useState(shortcutMode);
   if (shortcutMode && shortcutMode !== prevShortcut) {
@@ -41,7 +59,7 @@ export default function Book({ shortcutMode, parcels, setParcels, db, showMsg, i
   }
 
   // Derive LR number purely without extra state mutation effect
-  const autoLrNo = (!isManualLR && f.from && f.to) ? generateLR(f.from, f.to, parcels) : "";
+  const autoLrNo = !isManualLR && f.from && f.to ? generateLR(f.from, f.to, parcels) : "";
 
   useEffect(() => {
     async function load() {
@@ -127,15 +145,25 @@ export default function Book({ shortcutMode, parcels, setParcels, db, showMsg, i
     setF(prev => ({ ...prev, [`${fieldPrefix}Phone`]: value }));
     const match = contacts.find(c => c.phone === value);
     if (match) {
-      setF(prev => ({ ...prev, [`${fieldPrefix}Name`]: match.name || "", [`${fieldPrefix}Gst`]: match.gst || "" }));
-      smartFocus(match, isSender);
+      if (HAS_NON_ENGLISH.test(match.name || "") || HAS_NON_ENGLISH.test(match.gst || "")) {
+        showMsg("Saved contact had Tamil/symbols — cleaned for PDF. Please verify name.", "error");
+      }
+      const safeName = cleanEnglishText(match.name || "", true);
+      const safeGst = cleanEnglishText(match.gst || "", true);
+      setF(prev => ({ ...prev, [`${fieldPrefix}Name`]: safeName, [`${fieldPrefix}Gst`]: safeGst }));
+      smartFocus({ ...match, name: safeName, gst: safeGst }, isSender);
     }
   };
 
   const handleContactSelect = (isSender, d) => {
     const px = isSender ? "s" : "r";
-    setF(p => ({ ...p, [`${px}Phone`]: d.phone, [`${px}Name`]: d.name || "", [`${px}Gst`]: d.gst || "" }));
-    smartFocus(d, isSender);
+    if (HAS_NON_ENGLISH.test(d.name || "") || HAS_NON_ENGLISH.test(d.gst || "")) {
+      showMsg("Saved contact had Tamil/symbols — cleaned for PDF. Please verify name.", "error");
+    }
+    const safeName = cleanEnglishText(d.name || "", true);
+    const safeGst = cleanEnglishText(d.gst || "", true);
+    setF(p => ({ ...p, [`${px}Phone`]: d.phone, [`${px}Name`]: safeName, [`${px}Gst`]: safeGst }));
+    smartFocus({ ...d, name: safeName, gst: safeGst }, isSender);
   };
 
   const updateCargo = (index, field, value) => {
@@ -158,9 +186,7 @@ export default function Book({ shortcutMode, parcels, setParcels, db, showMsg, i
     0
   );
 
-  const cardBg = isDark
-    ? "glass-card text-white"
-    : "glass-card text-slate-800";
+  const cardBg = isDark ? "glass-card text-white" : "glass-card text-slate-800";
   const inputBg = isDark
     ? "bg-slate-900/80 border-slate-700 text-white placeholder-slate-500"
     : "bg-white/80 border-slate-200 text-slate-900 placeholder-slate-400";
@@ -174,9 +200,16 @@ export default function Book({ shortcutMode, parcels, setParcels, db, showMsg, i
       return showMsg("⚠️ Internet Illa! Net ON pannittu booking podunga.", "error");
     }
 
-    if (isManualLR && (!manualLrNo || manualLrNo.trim() === "")) return showMsg("LR Number is mandatory in Manual Mode!", "error");
-    if (!f.sName || !f.sPhone || !f.from || !f.rName || !f.rPhone || !f.to)
+    if (isManualLR && (!manualLrNo || manualLrNo.trim() === ""))
+      return showMsg("LR Number is mandatory in Manual Mode!", "error");
+    if (!f.sName.trim() || !f.sPhone || !f.from || !f.rName.trim() || !f.rPhone || !f.to)
       return showMsg("Please fill all required profile fields!", "error");
+
+    // Final safety check before inserting into Supabase
+    const fieldsToCheck = [f.sName, f.sGst, f.rName, f.rGst, isManualLR ? manualLrNo : ""];
+    if (fieldsToCheck.some(val => HAS_NON_ENGLISH.test(val || ""))) {
+      return showMsg("Please use English letters only in Name, GST, and LR fields!", "error");
+    }
 
     const invalidCargo = cargoList.find(c => !c.count || !c.rate || !c.type);
     if (invalidCargo) return showMsg("Please enter Quantity, Type, and Rate for all cargo items!", "error");
@@ -208,6 +241,10 @@ export default function Book({ shortcutMode, parcels, setParcels, db, showMsg, i
 
       const p = {
         ...f,
+        sName: f.sName.trim(),
+        sGst: f.sGst.trim(),
+        rName: f.rName.trim(),
+        rGst: f.rGst.trim(),
         count: totalQty.toString(),
         type: primaryType,
         actualWeight: totalWeight.toString(),
@@ -255,8 +292,8 @@ export default function Book({ shortcutMode, parcels, setParcels, db, showMsg, i
       }
 
       const saved = (await local.get("mps_contacts")) || {};
-      saved[f.sPhone] = { name: p.sName, gst: f.sGst };
-      saved[f.rPhone] = { name: p.rName, gst: f.rGst };
+      saved[f.sPhone] = { name: p.sName, gst: p.sGst };
+      saved[f.rPhone] = { name: p.rName, gst: p.rGst };
       await local.set("mps_contacts", saved);
 
       setParcels([p, ...parcels]);
@@ -268,7 +305,9 @@ export default function Book({ shortcutMode, parcels, setParcels, db, showMsg, i
       playErrorBuzz();
       let eMsg = err.message || "Network or Database Error!";
       if (eMsg.toLowerCase().includes("duplicate key") || eMsg.toLowerCase().includes("unique constraint")) {
-        eMsg = isManualLR ? `LR Number ${manualLrNo} is already used! Use a different one.` : "Database conflict resolving LR. Try again.";
+        eMsg = isManualLR
+          ? `LR Number ${manualLrNo} is already used! Use a different one.`
+          : "Database conflict resolving LR. Try again.";
       }
       showMsg(`❌ DB/Network Error: ${eMsg}`, "error");
     }
@@ -397,7 +436,12 @@ export default function Book({ shortcutMode, parcels, setParcels, db, showMsg, i
           </div>
           <input
             value={isManualLR ? manualLrNo : autoLrNo}
-            onChange={e => setManualLrNo(e.target.value.toUpperCase())}
+            onChange={e => {
+              if (HAS_NON_ENGLISH.test(e.target.value)) {
+                showMsg("English letters & numbers only for LR No!", "error");
+              }
+              setManualLrNo(cleanEnglishText(e.target.value, true));
+            }}
             readOnly={!isManualLR}
             placeholder={
               isManualLR ? "Enter Custom LR No (Ex: 04/08/9999)" : "Select Origin & Destination to Generate LR..."
@@ -458,7 +502,7 @@ export default function Book({ shortcutMode, parcels, setParcels, db, showMsg, i
             id="sName"
             label="Full Name / Company *"
             value={f.sName}
-            onChange={v => setF({ ...f, sName: v.toUpperCase() })}
+            onChange={v => handleEnglishField("sName", v, true)}
             onSelect={d => handleContactSelect(true, d)}
             dataList={contacts}
             isPhone={false}
@@ -468,7 +512,7 @@ export default function Book({ shortcutMode, parcels, setParcels, db, showMsg, i
           <input
             id="sGst"
             value={f.sGst}
-            onChange={e => setF({ ...f, sGst: e.target.value.toUpperCase() })}
+            onChange={e => handleEnglishField("sGst", e.target.value, true)}
             placeholder="GSTIN (Optional)"
             className={`w-full p-3 rounded-xl border text-xs font-mono font-bold outline-none uppercase ${inputBg}`}
           />
@@ -513,7 +557,7 @@ export default function Book({ shortcutMode, parcels, setParcels, db, showMsg, i
             id="rName"
             label="Full Name / Company *"
             value={f.rName}
-            onChange={v => setF({ ...f, rName: v.toUpperCase() })}
+            onChange={v => handleEnglishField("rName", v, true)}
             onSelect={d => handleContactSelect(false, d)}
             dataList={contacts}
             isPhone={false}
@@ -523,7 +567,7 @@ export default function Book({ shortcutMode, parcels, setParcels, db, showMsg, i
           <input
             id="rGst"
             value={f.rGst}
-            onChange={e => setF({ ...f, rGst: e.target.value.toUpperCase() })}
+            onChange={e => handleEnglishField("rGst", e.target.value, true)}
             placeholder="GSTIN (Optional)"
             className={`w-full p-3 rounded-xl border text-xs font-mono font-bold outline-none uppercase ${inputBg}`}
           />
@@ -665,7 +709,9 @@ export default function Book({ shortcutMode, parcels, setParcels, db, showMsg, i
               <span className="text-[10px] uppercase tracking-wider font-extrabold text-indigo-400">
                 Calculated Freight Value
               </span>
-              <p className="text-3xl md:text-4xl font-black font-mono text-emerald-400 mt-1">₹{ep.toLocaleString("en-IN")}</p>
+              <p className="text-3xl md:text-4xl font-black font-mono text-emerald-400 mt-1">
+                ₹{ep.toLocaleString("en-IN")}
+              </p>
               <p className="text-[10px] opacity-60 mt-0.5">Mode: {f.payment}</p>
             </div>
             <div className="text-right">
